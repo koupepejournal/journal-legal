@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Activity Journal – web viewer</title>
+<style>
+  :root{--paper:#F7F7F5;--card:#fff;--field:#F0F0EE;--ink:#14212B;--soft:#46555F;--line:#E4E4E1;--accent:#1F6E66;--on:#fff;--edge:#15141A;--sun:#FFD84D;--danger:#B93A26}
+  @media (prefers-color-scheme:dark){:root{--paper:#101214;--card:#1A1D20;--field:#24282C;--ink:#EEF5F2;--soft:#A5B8B2;--line:#32373C;--accent:#5CC2B8;--on:#0E141A;--edge:#050607;--danger:#F0897D}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:760px;margin:0 auto;padding:24px 16px 80px}
+  h1{font-size:26px;margin:0}
+  .card{background:var(--card);border:2px solid var(--edge);border-bottom-width:5px;border-radius:20px;padding:18px;margin-bottom:16px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+  .sub{color:var(--soft);font-size:14px}
+  input{width:100%;font:inherit;color:var(--ink);background:var(--field);border:2px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+  input:focus{outline:none;border-color:var(--accent)}
+  button{font:inherit;cursor:pointer;border-radius:14px;border:2px solid var(--edge);border-bottom-width:4px;padding:10px 18px;background:var(--sun);color:#15141A;font-weight:700}
+  button.primary{background:var(--accent);color:var(--on)}
+  button.ghost{background:var(--card);color:var(--ink);font-weight:600;padding:8px 14px}
+  .err{color:var(--danger);font-size:14px;margin:4px 0 10px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+  .stat{border:2px solid var(--edge);border-bottom-width:4px;border-radius:16px;padding:10px 12px;color:#15141A}
+  .stat b{display:block;font-size:24px}
+  .stat span{font-size:12px;opacity:.8}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+  .chip{padding:5px 13px;border-radius:14px;border:2px solid var(--edge);border-bottom-width:3px;background:var(--card);font-size:13px;font-weight:600;cursor:pointer;user-select:none}
+  .chip.on{background:var(--accent);color:var(--on)}
+  .day{font-size:15px;color:var(--soft);font-weight:700;margin:22px 0 8px}
+  .entry{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px;margin-bottom:10px}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px;color:var(--soft)}
+  .mood{background:var(--field);border-radius:12px;padding:2px 10px;color:var(--ink);font-weight:600}
+  .text{white-space:pre-wrap;word-wrap:break-word}
+  .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .tag{font-size:12px;font-weight:600;color:var(--accent);background:var(--field);border-radius:10px;padding:2px 9px}
+  .box{margin-top:10px;background:var(--field);border-radius:12px;padding:10px 12px;font-size:14px}
+  .box b{display:block;font-size:12px;color:var(--soft);margin-bottom:2px}
+  .empty{text-align:center;color:var(--soft);padding:30px 0}
+  .hidden{display:none}
+  @media (max-width:560px){.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="login" class="card">
+    <h1>Activity Journal</h1>
+    <p class="sub">Sign in with the same email and password you use in the app to read your journal here. This page is read-only.</p>
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+    <div id="loginErr" class="err"></div>
+    <button class="primary" id="signIn">Sign in</button>
+  </div>
+
+  <div id="app" class="hidden">
+    <div class="top">
+      <div><h1>Your journal</h1><div class="sub" id="who"></div></div>
+      <div><button class="ghost" id="refresh">Refresh</button> <button class="ghost" id="signOut">Sign out</button></div>
+    </div>
+    <div id="appErr" class="err"></div>
+    <div class="stats" id="stats"></div>
+    <input id="search" type="search" placeholder="Search your entries">
+    <div class="chips" id="chips"></div>
+    <div id="list"></div>
+    <p class="sub" style="text-align:center;margin-top:30px">Photos stay on your phone, so they don’t appear here.</p>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import { getFirestore, collection, getDocs } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+const app = initializeApp({
+  apiKey: 'AIzaSyDIWQ3q_ixElAaYnDDZKROmYsOHqSqhQbc',
+  authDomain: 'journal-3dcb9.firebaseapp.com',
+  projectId: 'journal-3dcb9',
+  appId: '1:624671331658:web:00726f1d3e71607090ddb3',
+});
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const MOODS = [
+  ['😣', 'Rough'], ['😕', 'Low'], ['😐', 'Okay'], ['🙂', 'Good'], ['😄', 'Great'],
+];
+const POP = ['#FFD84D', '#7BE0B2', '#8CC6FF', '#C4A9FF'];
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+
+let entries = [];
+let query = '';
+let tagFilter = null;
+
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const streakDaySet = () => new Set(entries.filter((e) => (e.madeOn || e.day) === e.day).map((e) => e.day));
+
+function currentStreak() {
+  const days = streakDaySet();
+  const c = new Date();
+  if (!days.has(dayKey(c))) c.setDate(c.getDate() - 1);
+  let n = 0;
+  while (days.has(dayKey(c))) { n += 1; c.setDate(c.getDate() - 1); }
+  return n;
+}
+function bestStreak() {
+  const days = [...streakDaySet()].sort();
+  let best = 0, cur = 0, prev = null;
+  days.forEach((d) => {
+    if (prev) {
+      const diff = Math.round((new Date(d + 'T00:00:00') - new Date(prev + 'T00:00:00')) / 86400000);
+      cur = diff === 1 ? cur + 1 : 1;
+    } else cur = 1;
+    best = Math.max(best, cur);
+    prev = d;
+  });
+  return best;
+}
+
+function moodText(e) {
+  if (!e.mood) return null;
+  const is10 = e.moodScale === 10;
+  const m = MOODS[(is10 ? Math.ceil(e.mood / 2) : e.mood) - 1];
+  if (!m) return null;
+  return `${m[0]} ${is10 ? e.mood + '/10' : m[1]}`;
+}
+
+function render() {
+  const stats = $('stats');
+  stats.replaceChildren();
+  [
+    [entries.length, 'Entries'],
+    [new Set(entries.map((e) => e.day)).size, 'Days logged'],
+    [currentStreak(), 'Current streak'],
+    [bestStreak(), 'Best streak'],
+  ].forEach(([n, label], i) => {
+    const s = el('div', 'stat');
+    s.style.background = POP[i];
+    s.append(el('b', null, String(n)), el('span', null, label));
+    stats.append(s);
+  });
+
+  const counts = {};
+  entries.forEach((e) => (e.tags || []).forEach((t) => { counts[t] = (counts[t] || 0) + 1; }));
+  const tags = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  const chips = $('chips');
+  chips.replaceChildren();
+  [null, ...tags].forEach((t) => {
+    const c = el('span', 'chip' + (tagFilter === t ? ' on' : ''), t || 'All');
+    c.onclick = () => { tagFilter = t; render(); };
+    chips.append(c);
+  });
+
+  const q = query.trim().toLowerCase();
+  const shown = entries.filter((e) =>
+    (!tagFilter || (e.tags || []).includes(tagFilter)) &&
+    (!q || [e.text, e.reflection, ...(e.tags || []), ...(e.gratitude || [])].filter(Boolean).join(' ').toLowerCase().includes(q)));
+
+  const list = $('list');
+  list.replaceChildren();
+  if (!shown.length) {
+    list.append(el('div', 'empty', entries.length ? 'No entries match your search.' : 'No entries found yet. Add one in the app and make sure your email is verified so it backs up.'));
+    return;
+  }
+  const byDay = {};
+  shown.forEach((e) => { (byDay[e.day] = byDay[e.day] || []).push(e); });
+  Object.keys(byDay).sort().reverse().forEach((day) => {
+    list.append(el('div', 'day', new Date(day + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })));
+    byDay[day].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).forEach((e) => {
+      const card = el('div', 'entry');
+      const row = el('div', 'row');
+      row.append(el('span', null, new Date(e.createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })));
+      const m = moodText(e);
+      if (m) row.append(el('span', 'mood', m));
+      card.append(row, el('div', 'text', e.text || ''));
+      if (e.tags && e.tags.length) {
+        const t = el('div', 'tags');
+        e.tags.forEach((x) => t.append(el('span', 'tag', x)));
+        card.append(t);
+      }
+      if (e.gratitude && e.gratitude.length) {
+        const b = el('div', 'box');
+        b.append(el('b', null, 'Grateful for'));
+        e.gratitude.forEach((g, i) => b.append(el('div', null, `${i + 1}. ${g}`)));
+        card.append(b);
+      }
+      if (e.reflection) {
+        const b = el('div', 'box');
+        b.append(el('b', null, 'Reflection'), el('div', 'text', e.reflection));
+        card.append(b);
+      }
+      list.append(card);
+    });
+  });
+}
+
+async function load() {
+  $('appErr').textContent = '';
+  try {
+    const snap = await getDocs(collection(db, 'users', auth.currentUser.uid, 'entries'));
+    entries = snap.docs.map((d) => d.data());
+    render();
+  } catch (e) {
+    $('appErr').textContent = e && e.code === 'permission-denied'
+      ? 'Access denied. Verify your email in the app (Settings → Account), then press Refresh.'
+      : 'Could not load your entries. Check your connection and press Refresh.';
+  }
+}
+
+onAuthStateChanged(auth, (u) => {
+  $('login').classList.toggle('hidden', !!u);
+  $('app').classList.toggle('hidden', !u);
+  if (u) {
+    $('who').textContent = u.displayName ? `${u.displayName} · ${u.email}` : u.email;
+    load();
+  } else {
+    entries = [];
+  }
+});
+
+async function doSignIn() {
+  $('loginErr').textContent = '';
+  try {
+    await signInWithEmailAndPassword(auth, $('email').value.trim(), $('pw').value);
+    $('pw').value = '';
+  } catch (e) {
+    $('loginErr').textContent = e && e.code === 'auth/network-request-failed'
+      ? 'No connection. Check your internet and try again.'
+      : 'Email or password is incorrect.';
+  }
+}
+$('signIn').onclick = doSignIn;
+$('pw').onkeydown = (e) => { if (e.key === 'Enter') doSignIn(); };
+$('signOut').onclick = () => signOut(auth);
+$('refresh').onclick = load;
+$('search').oninput = (e) => { query = e.target.value; render(); };
+</script>
+</body>
+</html>
